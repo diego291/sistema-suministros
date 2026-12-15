@@ -647,7 +647,24 @@ function openPagoArr(pref, done) {
 defMod({ key: 'donaciones', label: 'Donaciones económicas', fields: [
   { k: 'nombre', l: 'Donante', t: 'text', req: 1 }, { k: 'concepto', l: 'Concepto', t: 'text' }, { k: 'fecha', l: 'Fecha', t: 'date', def: today },
   { k: 'recibo', l: 'N° de recibo', t: 'text' }, { k: 'cantidad', l: 'Cantidad', t: 'money', req: 1 }, { k: 'obs', l: 'Observaciones', t: 'textarea', rows: 2 }],
-  table: ['fecha', 'nombre', 'concepto', 'recibo', 'cantidad'], dateField: 'fecha', sums: ['cantidad'], sort: { k: 'fecha', dir: -1 } });
+  table: ['fecha', 'nombre', 'concepto', 'recibo', 'cantidad'], dateField: 'fecha', sums: ['cantidad'], sort: { k: 'fecha', dir: -1 },
+  intro: 'Aquí aparecen solas las donaciones cobradas en <b>Recibos</b> con el rubro <b>Donaciones</b> (🧾, se corrigen desde el recibo). Use <b>+ Nuevo</b> solo para donaciones que no tienen recibo.',
+  extraRows: () => donacionesDeRecibos(), rowIcon: r => r._virt ? '<span title="Viene del recibo: se actualiza solo">🧾</span> ' : '',
+  onRow: (r, done) => { if (r._virt) { const rc = Store.get('recibos', r.rec_id); if (rc) openRecibo(rc, done); } else openForm('donaciones', r, { onDone: done }); } });
+/* Donaciones cobradas en recibos (rubro "Donaciones"). No se guardan: se leen del recibo cada vez, así nunca se duplican ni se desfasan.
+   Si ya existe una donación registrada a mano con el mismo N° de recibo, se muestra solo la registrada a mano. */
+const rubroDonacion = () => rubrosOn().find(rb => rb.k === 'donacion');
+const digitos = x => String(x ?? '').replace(/\D/g, '').replace(/^0+/, '');
+function donacionesDeRecibos() {
+  const rb = rubroDonacion(); if (!rb) return [];
+  const yaHay = new Set(Store.all('donaciones').map(d => digitos(d.recibo)).filter(Boolean));
+  return Store.all('recibos').filter(r => !isTrue(r.nulo) && num(r['r_' + rb.k]) > 0 && !yaHay.has(digitos(r.numero)))
+    .map(r => ({ _id: 'recdon_' + r._id, _virt: true, rec_id: r._id, fecha: r.fecha, nombre: r.nombre, concepto: r.concepto || 'Donación', recibo: recNum(r), cantidad: num(r['r_' + rb.k]) }));
+}
+/** Todas las donaciones: las registradas a mano + las de recibos */
+const donacionesTodas = () => Store.all('donaciones').concat(donacionesDeRecibos());
+/** Donaciones que no pasaron por un recibo (las únicas que el cuadre puede sumar aparte sin contarlas dos veces) */
+const donacionesSinRecibo = () => { const ns = new Set(Store.all('recibos').filter(r => !isTrue(r.nulo)).map(r => digitos(r.numero))); return Store.all('donaciones').filter(d => !digitos(d.recibo) || !ns.has(digitos(d.recibo))); };
 
 defMod({ key: 'devoluciones', label: 'Devoluciones', fields: [
   { k: 'recibo', l: 'N° de recibo', t: 'text' }, { k: 'nombre', l: 'Nombre', t: 'ref', ref: 'estudiantes', fill: est.fill, req: 1 },

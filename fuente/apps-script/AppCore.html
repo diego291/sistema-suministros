@@ -742,6 +742,7 @@ function renderList(mod, el, p = {}) {
     const q = norm(state.q); const terms = q ? q.split(' ') : [];
     let rows = Store.all(mod);
     if (def.prepare) def.prepare(rows);
+    if (def.extraRows) rows = rows.concat(def.extraRows()); /* filas de solo lectura que vienen de otro módulo */
     if (def.baseFilter) rows = rows.filter(def.baseFilter);
     if (def.selectBy && state.sb) { const v = def.selectBy.val; rowsF = rows.filter(r => !r._del && String(v(r) ?? '') === state.sb); }
     else rowsF = rows.filter(r => {
