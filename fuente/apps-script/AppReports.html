@@ -502,7 +502,7 @@ function constanciaHtml(e, o) {
 }
 
 /* ---------- INGRESOS Y CUADRE ---------- */
-function totalesIngreso(desde, hasta) {
+function totalesIngreso(desde, hasta, sinArq) {
   const inR = (r, k = 'fecha') => { const f = toYMD(r[k]); return (!desde || f >= desde) && (!hasta || f <= hasta); };
   const v = Store.all('recibos').filter(r => !isTrue(r.nulo) && inR(r));
   const rb = {}; rubrosOn().forEach(x => rb[x.k] = v.reduce((a, r) => a + num(r['r_' + x.k]), 0));
@@ -515,7 +515,9 @@ function totalesIngreso(desde, hasta) {
   const dep = Store.all('depositos').filter(r => inR(r)).reduce((a, r) => a + num(r.cantidad), 0);
   const nr = Store.all('noremesado').filter(r => inR(r)).reduce((a, r) => a + num(r.monto), 0);
   const dev = Store.all('devoluciones').filter(r => inR(r)).reduce((a, r) => a + num(r.cantidad), 0);
-  const arq = Store.all('arqueos').filter(a => a.caja === 'GENERAL').sort((a, b) => String(b.fecha).localeCompare(a.fecha) || num(b._upd) - num(a._upd))[0];
+  /* sinArq: al corregir un arqueo guardado, se toma el anterior a él (no él mismo ni los posteriores) */
+  const orden = (a, b) => String(b.fecha).localeCompare(a.fecha) || num(b._upd) - num(a._upd);
+  const arq = Store.all('arqueos').filter(a => a.caja === 'GENERAL' && (!sinArq || (a._id !== sinArq._id && orden(a, sinArq) > 0))).sort(orden)[0];
   const ingresos = efectivo + (CFG.cuadre.incluirDonaciones ? donAparte : 0);
   const esperado = r2(ingresos - dep - nr - dev);
   const niv = {}; v.forEach(r => { const n = r.grado ? (cicloDe(r.grado) || 'Sin grado') : 'Sin grado'; niv[n] = (niv[n] || 0) + num(r.pago); });
@@ -528,17 +530,24 @@ function totalesIngreso(desde, hasta) {
     Si el último arqueo tuvo faltante o sobrante y no se aceptó, esa diferencia sigue pendiente. */
 const MOV_CAJA = [['depositos', 'cantidad', 'dep'], ['noremesado', 'monto', 'nr'], ['devoluciones', 'cantidad', 'dev']];
 const efectivoRecibo = r => isTrue(r.nulo) ? 0 : rubrosOn().filter(x => !x.banco).reduce((a, x) => a + num(r['r_' + x.k]), 0);
-function posicionCaja() {
-  const T = totalesIngreso('', ''), arq = T.arq;
+function posicionCaja(sinArq) {
+  const T = totalesIngreso('', '', sinArq), arq = T.arq;
+  /* Si se corrige un arqueo guardado, solo cuenta lo digitado hasta el momento en que se hizo ese conteo */
+  let tope = Infinity, fTope = '9999'; if (sinArq) { let s0 = null; try { s0 = sinArq.snap ? JSON.parse(sinArq.snap) : null; } catch (e) { } tope = num((s0 && s0.t) || sinArq._upd); fTope = toYMD(sinArq.fecha); }
   if (!arq) return { T, arq: null, contado: 0, pend: 0, delta: 0, enCaja: T.esperado, debe: T.esperado, dif: 0, revisar: 0, det: null };
   let snap = null; try { snap = arq.snap ? JSON.parse(arq.snap) : null; } catch (e) { }
   const F = toYMD(arq.fecha), t0 = num((snap && snap.t) || arq._upd), ids = snap && snap.ids ? new Set(snap.ids) : null;
-  const despues = r => { const f = toYMD(r.fecha); if (f > F) return true; if (f < F) return false; return ids ? !ids.has(r._id) : num(r._upd) > t0; };
-  const det = { ing: 0, dep: 0, nr: 0, dev: 0, recs: [], deps: [] };
-  Store.all('recibos').forEach(r => { if (despues(r)) { const v = efectivoRecibo(r); if (v) { det.ing += v; det.recs.push(r); } } });
+  /* Un registro cuenta para este arqueo si se DIGITÓ después del último arqueo (la hora va en su identificador),
+     aunque su fecha sea anterior: así los recibos digitados tarde no se pierden entre dos arqueos.
+     Los registros sin hora de digitación (importados) siguen usando la fecha. */
+  const porFecha = r => { const f = toYMD(r.fecha); if (f > F) return true; if (f < F) return false; return ids ? !ids.has(r._id) : num(r._upd) > t0; };
+  const creado = r => { const c = parseInt(String(r._id || '').slice(0, 8), 36); return c > 1.7e12 && c < 2.2e12 ? c : 0; };
+  const despues = r => { const c = creado(r); return c ? c > t0 && c <= tope : porFecha(r) && toYMD(r.fecha) <= fTope; };
+  const det = { ing: 0, dep: 0, nr: 0, dev: 0, recs: [], deps: [], tarde: 0, nTarde: 0 };
+  Store.all('recibos').forEach(r => { if (despues(r)) { const v = efectivoRecibo(r); if (v) { det.ing += v; det.recs.push(r); if (toYMD(r.fecha) < F) { det.tarde += v; det.nTarde++; } } } });
   if (CFG.cuadre.incluirDonaciones) donacionesSinRecibo().forEach(r => { if (despues(r)) det.ing += num(r.cantidad); });
   MOV_CAJA.forEach(([m, k, d]) => Store.all(m).forEach(r => { if (despues(r)) { det[d] += num(r[k]); if (d === 'dep') det.deps.push(r); } }));
-  ['ing', 'dep', 'nr', 'dev'].forEach(k => det[k] = r2(det[k]));
+  ['ing', 'dep', 'nr', 'dev', 'tarde'].forEach(k => det[k] = r2(det[k]));
   const contado = num(arq.contado), pend = isTrue(arq.acepta) ? 0 : r2(num(arq.esperado) - contado);
   const delta = r2(det.ing - det.dep - det.nr - det.dev), enCaja = r2(contado + delta), debe = r2(enCaja + pend);
   /* Control: saldo del año comparado con la caja (sirve para detectar recibos digitados tarde o rubros fuera del catálogo) */
@@ -608,7 +617,7 @@ function vistaArqueo(el, p) {
   const borraBorr = () => { LS.set(dKey(), null); borr = null; };
   cargaBorr();
   const ultimo = c => Store.all('arqueos').filter(a => a.caja === c).sort((a, b) => String(b.fecha).localeCompare(a.fecha) || num(b._upd) - num(a._upd))[0];
-  const esperadoAuto = () => caja === 'CAJA CHICA' ? prepCaja(Store.all('cajachica')).saldo : posicionCaja().debe;
+  const esperadoAuto = () => caja === 'CAJA CHICA' ? prepCaja(Store.all('cajachica')).saldo : posicionCaja(prev && prev.caja === 'GENERAL' ? prev : null).debe;
   const vista = (extra) => go(caja === 'CAJA CHICA' ? 'c:arqueo' : 't:arqueo', Object.assign({ caja }, extra || {}));
   const evalCant = t => { const x = String(t || '').trim(); if (!x) return 0; const v = typeof calcEval === 'function' ? calcEval(x) : num(x); return v === null ? NaN : v; };
   const esOp = t => /[+\-*x×\/]/i.test(String(t || '').replace(/^\s*-/, ''));
@@ -638,7 +647,7 @@ function vistaArqueo(el, p) {
       <div class="aq-k"><small>Debe haber <span class="tag warn" id="aqMan">manual</span></small><div style="display:flex;gap:6px;align-items:center"><input class="in num" type="number" step="any" id="aE" value="${r2(esp()).toFixed(2)}" title="Puede corregirlo a mano"><button class="btn sm" id="aR" title="Volver al cálculo automático">↺</button></div></div>
       <div class="aq-k" id="aqDif"><small>Diferencia</small><b id="aqDifV"></b></div>
       <div class="aq-act">${prev ? '<button class="btn pri" id="aS">💾 Guardar cambios</button><button class="btn" id="aSn">💾 Guardar como nuevo</button>' : '<button class="btn pri" id="aS">💾 Guardar arqueo</button>'}<button class="btn" id="aP">🖨️ Imprimir</button></div></div>
-      ${caja === 'CAJA CHICA' ? `<div class="muted aq-nota">Fondo asignado ${money(CFG.caja.fondo)} − gastos documentados en la caja actual ${money(num(CFG.caja.fondo) - esperadoAuto())}.</div>` : (() => { const PC = posicionCaja(); return PC.arq && !prev ? `<div class="muted aq-nota">Debe haber = último arqueo ${fdate(PC.arq.fecha)} ${money(PC.contado)} − remesado después ${money(PC.det.dep)} + cobrado después ${money(PC.det.ing)}${PC.det.nr ? ' − no remesado ' + money(PC.det.nr) : ''}${PC.det.dev ? ' − devoluciones ' + money(PC.det.dev) : ''}${Math.abs(PC.pend) >= .01 ? ` ${PC.pend > 0 ? '+ faltante' : '− sobrante'} pendiente ${money(Math.abs(PC.pend))}` : ''}. Registre los depósitos que haga después de contar.</div>` : `<div class="muted aq-nota">Debe haber = cobrado según rubros (sin los pagados en banco)${CFG.cuadre.incluirDonaciones ? ' + donaciones' : ''} − depósitos − no remesado − devoluciones (año ${Store.year}).</div>`; })()}<div class="aq-letras" id="aqL"></div></div>
+      ${caja === 'CAJA CHICA' ? `<div class="muted aq-nota">Fondo asignado ${money(CFG.caja.fondo)} − gastos documentados en la caja actual ${money(num(CFG.caja.fondo) - esperadoAuto())}.</div>` : (() => { const PC = posicionCaja(); return PC.arq && !prev ? `<div class="muted aq-nota">Debe haber = último arqueo ${fdate(PC.arq.fecha)} ${money(PC.contado)} − remesado después ${money(PC.det.dep)} + cobrado después ${money(PC.det.ing)}${PC.det.nTarde ? ` (incluye ${PC.det.nTarde} recibo(s) digitados después del arqueo con fecha anterior: ${money(PC.det.tarde)})` : ''}${PC.det.nr ? ' − no remesado ' + money(PC.det.nr) : ''}${PC.det.dev ? ' − devoluciones ' + money(PC.det.dev) : ''}${Math.abs(PC.pend) >= .01 ? ` ${PC.pend > 0 ? '+ faltante' : '− sobrante'} pendiente ${money(Math.abs(PC.pend))}` : ''}. Registre los depósitos que haga después de contar.</div>` : `<div class="muted aq-nota">Debe haber = cobrado según rubros (sin los pagados en banco)${CFG.cuadre.incluirDonaciones ? ' + donaciones' : ''} − depósitos − no remesado − devoluciones (año ${Store.year}).</div>`; })()}<div class="aq-letras" id="aqL"></div></div>
     <div class="grid g2">
       <div class="card"><h3 style="display:flex;align-items:center">💵 Billetes<span class="muted" id="aqB" style="font-size:13px;margin-left:auto"></span></h3><table class="t aq-t"><tbody>${BIL.map(([l, v]) => fila(l, v, 'bil')).join('')}</tbody></table></div>
       <div class="card"><h3 style="display:flex;align-items:center">🪙 Monedas<span class="muted" id="aqM" style="font-size:13px;margin-left:auto"></span></h3><table class="t aq-t"><tbody>${MON.map(([l, v]) => fila(l, v, 'mon')).join('')}</tbody></table>
