@@ -38,14 +38,22 @@ defView('c:panel', 'Caja chica · panel de control', el => {
 /* ---------- CAJA CHICA: REEMBOLSO ---------- */
 defView('c:reembolso', 'Solicitud de reembolso de caja chica', el => {
   const rows = Store.all('cajachica'); const x = prepCaja(rows);
-  let caja = x.caja, efMan = null;
+  let caja = x.caja, efMan = null, fechaSol = null;
   const draw = () => {
     const gs = rows.filter(r => cv(r, 'cajaN') === caja && num(r.haber)).sort((a, b) => String(a.fecha).localeCompare(b.fecha));
     const tot = r2(gs.reduce((s, r) => s + num(r.haber), 0));
     /* Liquidación del fondo: gastos documentados + efectivo en caja = fondo asignado */
     const fondo = num(CFG.caja.fondo), debeHaber = r2(fondo - tot);
     const ini = gs.length ? toYMD(gs[0].fecha) : '';
-    const arq = Store.all('arqueos').filter(a => a.caja === 'CAJA CHICA' && (!ini || toYMD(a.fecha) >= ini)).sort((a, b) => String(b.fecha).localeCompare(a.fecha) || num(b._upd) - num(a._upd))[0];
+    /* Una caja anterior termina cuando entra la reposición que abre la siguiente: su arqueo es el último hecho hasta ese momento,
+       no el más reciente (que ya es de otra caja). */
+    const sig = caja < x.caja ? rows.filter(r => cv(r, 'cajaN') === caja + 1).sort((a, b) => (num(a.orden) || num(a._upd)) - (num(b.orden) || num(b._upd)))[0] : null;
+    /* fin: fecha de la reposición; si se registró sin fecha, la primera fecha de la caja siguiente */
+    const conFecha = sig && toYMD(sig.fecha), sigFechas = rows.filter(r => cv(r, 'cajaN') === caja + 1 && toYMD(r.fecha)).map(r => toYMD(r.fecha)).sort();
+    const fin = sig ? (conFecha || sigFechas[0] || '') : '';
+    const enCaja = a => (!ini || toYMD(a.fecha) >= ini) && (!fin || toYMD(a.fecha) < fin || (conFecha && toYMD(a.fecha) === fin && num(a._upd) <= num(sig._upd)));
+    const arq = Store.all('arqueos').filter(a => a.caja === 'CAJA CHICA' && enCaja(a)).sort((a, b) => String(b.fecha).localeCompare(a.fecha) || num(b._upd) - num(a._upd))[0];
+    const fSol = fechaSol !== null ? fechaSol : (sig ? toYMD(gs.length ? gs[gs.length - 1].fecha : sig.fecha) : today());
     const efectivo = efMan !== null ? efMan : arq ? num(arq.contado) : debeHaber;
     const totLiq = r2(tot + efectivo), difLiq = r2(totLiq - fondo);
     const resLiq = Math.abs(difLiq) < 0.01 ? '✔ CUADRA' : difLiq < 0 ? 'FALTANTE de ' + money(-difLiq) : 'SOBRANTE de ' + money(difLiq);
@@ -53,7 +61,7 @@ defView('c:reembolso', 'Solicitud de reembolso de caja chica', el => {
     const f = gs.map(r => toYMD(r.fecha));
     const cat = {}; gs.forEach(r => cat[r.categoria || 'Sin categoría'] = (cat[r.categoria || 'Sin categoría'] || 0) + num(r.haber));
     el.innerHTML = `<div class="bar"><label class="f"><span>Caja</span><select class="in" id="rC">${Array.from({ length: x.caja }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === caja ? 'selected' : ''}>C${n}${n === x.caja ? ' (actual)' : ''}</option>`).join('')}</select></label>
-      <label class="f"><span>Fecha de solicitud</span><input class="in" type="date" id="rF" value="${today()}"></label><span class="sp"></span><select class="in" id="rOrd" style="width:auto"></select><button class="btn" id="rDir"></button><button class="btn pri" id="rP">🖨️ Imprimir solicitud</button></div>
+      <label class="f"><span>Fecha de solicitud</span><input class="in" type="date" id="rF" value="${fSol}"></label><span class="sp"></span><select class="in" id="rOrd" style="width:auto"></select><button class="btn" id="rDir"></button><button class="btn pri" id="rP">🖨️ Imprimir solicitud</button></div>
       <div class="alert info">Caja C${caja} · ${gs.length} comprobante(s) · Período ${fdate(f[0]) || '—'} al ${fdate(f[f.length - 1]) || '—'} · <b>Total a reembolsar: ${money(tot)}</b></div>
       <div class="card" style="margin-bottom:12px"><h3>Liquidación del fondo</h3><table class="t" style="max-width:560px"><tbody>
         <tr><td>Fondo de caja chica asignado</td><td class="num">${money(fondo)}</td></tr>
@@ -65,7 +73,8 @@ defView('c:reembolso', 'Solicitud de reembolso de caja chica', el => {
       <div class="tw"><table class="t"><thead><tr><th>N°</th><th>Fecha</th><th>Comprobante</th><th>N° documento</th><th>Concepto</th><th>Proveedor</th><th>Categoría</th><th class="r">Valor</th></tr></thead><tbody>
       ${gs.map((r, i) => `<tr><td>${i + 1}</td><td>${fdate(r.fecha)}</td><td>${esc(r.comprobante || '')}</td><td>${esc(r.documento || '')}</td><td>${esc(r.concepto)}</td><td>${esc(r.proveedor || '')}</td><td>${esc(r.categoria || '')}</td><td class="num">${money(r.haber)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="7">TOTAL</td><td class="num">${money(tot)}</td></tr></tfoot></table></div>`;
     controlOrden($('.tw', el), 'reembolso', $('#rOrd', el), $('#rDir', el));
-    $('#rC', el).onchange = e => { caja = Number(e.target.value); efMan = null; draw(); };
+    $('#rC', el).onchange = e => { caja = Number(e.target.value); efMan = null; fechaSol = null; draw(); };
+    $('#rF', el).onchange = e => { fechaSol = e.target.value; };
     $('#rEf', el).onchange = e => { efMan = num(e.target.value); draw(); };
     $('#rEfR', el).onclick = () => { efMan = null; draw(); };
     $('#rP', el).onclick = () => Print.show('Reembolso caja chica C' + caja, `<div class="page">${membrete()}<div class="ptitle">SOLICITUD DE REEMBOLSO DE CAJA CHICA</div>
