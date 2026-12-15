@@ -689,6 +689,10 @@ async function boot() {
   $('#yearSel').onchange = async e => { if (e.target.value === 'new') { e.target.value = Store.year; go('cfg:anios'); return; } await switchYear(Number(e.target.value)); };
   $('#sync').onclick = () => Sync.run(true);
   $('#btnTheme').onclick = () => { LS.set('dark', !LS.get('dark', false)); applyTheme(); };
+  /* Al imprimir o guardar como PDF, el archivo se llama como el reporte (el navegador usa el título de la página) */
+  let tituloApp = '';
+  window.addEventListener('beforeprint', () => { if (!$('#printView').classList.contains('on') || !Print.title) return; tituloApp = document.title; document.title = String(Print.title).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120); });
+  window.addEventListener('afterprint', () => { if (tituloApp) { document.title = tituloApp; tituloApp = ''; } });
   $('#pvPrint').onclick = () => window.print(); $('#pvCols').onclick = () => Print.chooseCols(); $('#pvClose').onclick = () => Print.close(); $('#pvDrive').onclick = () => Print.drive();
   window.addEventListener('online', () => { Sync.online = true; Sync.updateUI(); Sync.run(); });
   window.addEventListener('offline', () => { Sync.online = false; Sync.updateUI(); });
