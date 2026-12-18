@@ -39,7 +39,18 @@ defMod({
 /* Limpieza: quita rubros agregados automáticamente por una versión anterior (marcados "recuperado") */
 let _limpRub = false;
 /** Rubros con montos en recibos que no están en el catálogo (p. ej. se eliminaron): sus montos no suman */
-const RUBRO_NOMBRES = { teatro: 'Evento de teatro' };
+const RUBRO_NOMBRES = { teatro: 'Evento de teatro', fotos_acto_de_gradua: 'Fotos acto de graduación', pago_de_fotografias_: 'Pago de Fotografías Media Acto' };
+/* Datos conocidos de rubros que se perdieron de la configuración, para devolverlos como estaban */
+const RUBRO_DEF = { teatro: { off: true, grupo: 'Eventos y graduación' }, fotos_acto_de_gradua: { p: 10, u: 'unid.', fav: true }, pago_de_fotografias_: { u: 'paquete', fav: true, grupo: 'Eventos y graduación' } };
+/** Si hay recibos con montos en un rubro que ya no está en el catálogo (se borró o una configuración vieja lo quitó),
+    se vuelve a agregar solo. No toca ningún recibo: solo hace que esos montos se vean y sumen otra vez. */
+async function recuperarRubrosSolos() {
+  _huerf = { n: -1, m: new Map() }; const xs = [...rubrosHuerfanos().values()]; if (!xs.length) return 0;
+  xs.forEach(x => CFG.rubros.push(Object.assign({ k: x.k, l: x.l, p: 0, u: '' }, RUBRO_DEF[x.k] || {})));
+  await saveCfg(true); _huerf = { n: -1, m: new Map() };
+  toast(`Se recuperaron ${xs.length} rubro(s) que faltaban en la configuración: ${xs.map(x => esc(x.l)).join(', ')} (${money(xs.reduce((a, x) => a + x.monto, 0))} en ${xs.reduce((a, x) => a + x.n, 0)} recibos).`, 'ok', 12000);
+  return xs.length;
+}
 let _huerf = { n: -1, m: new Map() };
 function rubrosHuerfanos() {
   const rs = Store.all('recibos'), n = rs.length + ':' + CFG.rubros.length; if (_huerf.n === n) return _huerf.m;

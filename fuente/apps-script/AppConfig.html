@@ -723,6 +723,7 @@ async function boot() {
       $('#sideUser').textContent = INFO.email || '';
     } catch (e) { if (e && e.error === 'AUTH') askToken(); }
     await Sync.run();
+    try { if (await recuperarRubrosSolos()) go(CUR.v, CUR.p); } catch (e) { console.warn('rubros', e); }
   }
   startAutoSync();
   seedPlantillas();
