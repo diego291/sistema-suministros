@@ -452,7 +452,7 @@ async function restaurarRespaldo(d, reemplazar) {
   const q = d.rows.map(o => ({ k: o.k, b: o.b, mod: o.b.split('|')[1], d: o.d }));
   for (let i = 0; i < d.rows.length; i += 2000) { await IDB.put('rows', d.rows.slice(i, i + 2000)); await IDB.put('queue', q.slice(i, i + 2000)); }
   const ys = LS.get('localYears', []); d.rows.forEach(o => { const y = Number(o.b.split('|')[0]); if (y && !ys.includes(y)) ys.push(y); }); LS.set('localYears', ys);
-  if (d.cfg) { CFG = deepMerge(DEFAULT_CFG(), d.cfg); CFG.seeded = true; await saveCfg(true); renderMenu(); }
+  if (d.cfg) { CFG = deepMerge(DEFAULT_CFG(), d.cfg); CFG.seeded = true; if (d.ahora) CFG._base = 9e15; /* archivo de corrección: su configuración manda */ await saveCfg(true); renderMenu(); }
   await Store.loadAll(); renderYears(); Sync.run();
 }
 /** Registros idénticos en todos sus campos de datos (por módulo). Devuelve {mod: [copias a eliminar]} */
@@ -715,7 +715,10 @@ async function boot() {
     try {
       INFO = await Sync.call({ action: 'init' });
       Store.years = INFO.years || []; renderYears();
-      if (INFO.config && num(INFO.config._upd) > num(CFG._upd)) { CFG = deepMerge(DEFAULT_CFG(), INFO.config); await IDB.set('cfg', CFG); invalidateFields(); applyTheme(); renderMenu(); go(CUR.v, CUR.p); }
+      /* La de Drive manda si es más nueva que lo último que este equipo bajó o subió (_base), aunque aquí se haya guardado algo después:
+         así un equipo con la configuración vieja no la sube encima de la buena. */
+      if (CFG._base === undefined) CFG._base = (await IDB.get('cfgDirty')) ? 0 : num(CFG._upd);
+      if (INFO.config && (num(INFO.config._upd) > num(CFG._upd) || num(INFO.config._upd) > num(CFG._base))) { CFG = deepMerge(DEFAULT_CFG(), INFO.config); CFG._base = num(INFO.config._upd); await IDB.set('cfg', CFG); await IDB.set('cfgDirty', false); invalidateFields(); applyTheme(); renderMenu(); go(CUR.v, CUR.p); }
       else if (!INFO.config) await IDB.set('cfgDirty', true);
       $('#sideUser').textContent = INFO.email || '';
     } catch (e) { if (e && e.error === 'AUTH') askToken(); }

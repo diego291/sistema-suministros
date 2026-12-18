@@ -437,15 +437,24 @@ const Sync = {
         }
         const req = { action: 'sync', year: Number(yb), mods, cfgUpd: CFG._upd };
         const cfgSent = num(CFG._upd);
-        if (await IDB.get('cfgDirty')) req.config = JSON.parse(JSON.stringify(CFG));
+        if (await IDB.get('cfgDirty')) {
+          /* Antes de subir la configuración se revisa que nadie la haya cambiado en Drive desde la última vez que este equipo la bajó.
+             Si cambió, manda la de Drive: un equipo con una configuración vieja nunca debe pisar la buena. */
+          let srv = null; try { srv = (await this.call({ action: 'init' })).config; } catch (e) { srv = null; }
+          if (srv && num(srv._upd) > num(CFG._base)) {
+            CFG = deepMerge(DEFAULT_CFG(), srv); CFG._base = num(srv._upd); await IDB.set('cfg', CFG); await IDB.set('cfgDirty', false);
+            invalidateFields(); applyTheme(); renderMenu();
+            toast('La configuración había cambiado en Drive (desde otro equipo). Se cargó la de Drive y el último cambio de configuración hecho en este equipo no se aplicó.', 'bad', 12000);
+          } else if (srv !== null || !navigator.onLine) req.config = JSON.parse(JSON.stringify(CFG));
+        }
         const res = await this.call(req);
         // aplicar respuesta
         let cambios = 0;
         for (const m in res.mods) { cambios += await Store.applyServer(m, res.mods[m].rows || []); await IDB.set('since|' + Store.bucket(m), res.serverTime); }
         const done = sent.filter(o => { const cur = Store.data[o.mod] && Store.data[o.mod].get(o.d._id); return !cur || num(cur._upd) === num(o.d._upd); }).map(o => o.k);
         await IDB.del('queue', done); done.forEach(k => Store.queued.delete(k));
-        if (req.config && num(CFG._upd) === cfgSent) await IDB.set('cfgDirty', false);
-        if (res.config && num(res.config._upd) > num(CFG._upd)) { CFG = deepMerge(DEFAULT_CFG(), res.config); await IDB.set('cfg', CFG); invalidateFields(); applyTheme(); renderMenu(); cambios++; }
+        if (req.config && num(CFG._upd) === cfgSent) { await IDB.set('cfgDirty', false); CFG._base = cfgSent; await IDB.set('cfg', CFG); }
+        if (res.config && num(res.config._upd) > num(CFG._upd)) { CFG = deepMerge(DEFAULT_CFG(), res.config); CFG._base = num(res.config._upd); await IDB.set('cfg', CFG); invalidateFields(); applyTheme(); renderMenu(); cambios++; }
         if (res.years) { Store.years = res.years; renderYears(); }
         if (cambios) Bus.emit('remote', cambios);
       }
